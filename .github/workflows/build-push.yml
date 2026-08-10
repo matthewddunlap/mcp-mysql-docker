@@ -1,0 +1,140 @@
+# =============================================================================
+# .github/workflows/build-push.yml
+# -----------------------------------------------------------------------------
+# Builds BOTH container images (mysql-mcp SSE server + ollmcp client) and pushes
+# them to GitHub Container Registry (GHCR) at:
+#     ghcr.io/<owner>/mysql-mcp
+#     ghcr.io/<owner>/ollmcp
+#
+# WHY THIS IS SIMPLER THAN LOCAL BUILD-AND-PUSH
+#   * GitHub-hosted runners have DIRECT internet, so there are NO proxy build-
+#     args here — pip reaches PyPI natively. The squid proxy only ever mattered
+#     on your own ucore-hci host.
+#   * GITHUB_TOKEN authenticates to GHCR automatically (no secrets to manage).
+#   * A weekly schedule rebuilds against the latest python:3.12-slim base so you
+#     pick up OS/security patches even when your app version hasn't changed.
+#
+# HOW YOUR HOSTS CONSUME IT
+#   Your Quadlets use `AutoUpdate=registry`, so pointing them at these ghcr.io
+#   images means `podman auto-update` pulls new digests for the same tag.
+# =============================================================================
+
+name: build-and-push
+
+# -----------------------------------------------------------------------------
+# Triggers
+# -----------------------------------------------------------------------------
+on:
+  # Build on pushes to main that touch image sources or this workflow.
+  push:
+    branches: [main]
+    paths:
+      - "mysql-mcp/**"
+      - "ollmcp/**"
+      - ".github/workflows/build-push.yml"
+    # Semver tags (v1.2.3) produce versioned image tags too — see metadata step.
+    tags: ["v*.*.*"]
+  # Validate builds on PRs (build only; push is gated off for PRs below).
+  pull_request:
+    branches: [main]
+    paths:
+      - "mysql-mcp/**"
+      - "ollmcp/**"
+      - ".github/workflows/build-push.yml"
+  # Weekly base-image refresh (Mondays 06:17 UTC) for security updates.
+  schedule:
+    - cron: "17 6 * * 1"
+  # Manual "Run workflow" button.
+  workflow_dispatch:
+
+# -----------------------------------------------------------------------------
+# Least-privilege token: only what's needed to push packages + read the repo.
+# -----------------------------------------------------------------------------
+permissions:
+  contents: read
+  packages: write
+
+# Cancel superseded runs on the same ref to save minutes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    # -------------------------------------------------------------------------
+    # Matrix: one leg per image. `context` is the build dir; `image` is the
+    # GHCR repo name; `app_version` feeds the Containerfile's version build-arg.
+    # -------------------------------------------------------------------------
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: mysql-mcp
+            context: ./mysql-mcp
+            containerfile: ./mysql-mcp/Containerfile
+            version_arg: MYSQL_MCP_VERSION
+            app_version: "0.4.4"
+          - image: ollmcp
+            context: ./ollmcp
+            containerfile: ./ollmcp/Containerfile
+            version_arg: OLLMCP_VERSION
+            app_version: "0.33.2"
+
+    steps:
+      # Pull the repo so the build context is available.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Buildx enables layer caching + reproducible OCI builds.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Authenticate to GHCR. Skipped on PRs (no push there), see `if:` below.
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Derive tags + labels automatically. Produces, per image:
+      #   * :latest            (on default branch)
+      #   * :<app_version>      (from the matrix, e.g. 0.4.4)
+      #   * :vX.Y.Z / :X.Y      (when you push a git tag vX.Y.Z)
+      #   * :sha-<gitsha>       (immutable, always)
+      - name: Docker metadata (tags & labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ matrix.app_version }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=${{ matrix.image }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=${{ matrix.image }} image for the Ollama MCP stack
+
+      # Build (and push on non-PR events). Caching keyed per image via scope.
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.containerfile }}
+          platforms: linux/amd64          # your V100 host is x86_64; add arm64 if ever needed
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Pin the app version into the build (no proxy args needed on runners).
+          build-args: |
+            ${{ matrix.version_arg }}=${{ matrix.app_version }}
+          # GitHub Actions layer cache for faster rebuilds.
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+          provenance: false               # keep the package listing clean/simple

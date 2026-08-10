@@ -1,0 +1,45 @@
+# =============================================================================
+# ollmcp/Containerfile
+# -----------------------------------------------------------------------------
+# Pre-built ollmcp (mcp-client-for-ollama) interactive TUI image, so it starts
+# instantly (no pip/uvx install per launch). Because all MCP servers in this
+# stack are reached over SSE/HTTP (not stdio), this client needs NO uv/npx/node
+# — it only makes HTTP calls to Ollama and to the mysql-mcp SSE endpoint.
+#
+# Run it interactively (NOT as a service/Quadlet), e.g.:
+#   podman run --rm -it --network llm ghcr.io/<owner>/ollmcp:latest \
+#     ollmcp --servers-json /home/mcp/.config/ollmcp/servers.json --model qwen3-coder:30b
+#
+# PROXY NOTE: GHCR autobuild needs no proxy args (runner has direct internet).
+# The optional ARGs below only assist manual local builds behind squid.
+# =============================================================================
+
+FROM docker.io/library/python:3.12-slim
+
+# Optional build-time proxy (local proxied builds only; no-op in CI).
+ARG http_proxy
+ARG https_proxy
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+
+# Pinned client version (overridden by the CI matrix build-arg).
+ARG OLLMCP_VERSION=0.33.2
+
+# Non-root user WITH a home dir — ollmcp persists preferences under ~/.config.
+RUN groupadd --gid 10001 mcp \
+ && useradd  --uid 10001 --gid 10001 --create-home --shell /bin/bash mcp
+
+# The thin `ollmcp` wrapper pulls in the main mcp-client-for-ollama package.
+RUN pip install --no-cache-dir "ollmcp==${OLLMCP_VERSION}"
+
+# Default target for the Ollama API (override at run time as needed). The proxy
+# BYPASS (no_proxy incl. ollama/mysql-mcp) is supplied at run time by the
+# launcher, matching the fix already used for Open WebUI.
+ENV OLLAMA_HOST=http://ollama:11434 \
+    PYTHONUNBUFFERED=1
+
+USER mcp
+WORKDIR /home/mcp
+
+# Interactive TUI. CMD (not ENTRYPOINT) so it's easy to override with `bash`.
+CMD ["ollmcp"]

@@ -1,0 +1,12 @@
+{
+  "//": "ollmcp MCP server config. mysql-mcp runs as a network SSE service, so",
+  "//2": "we point ollmcp at its endpoint by container name over llm.network.",
+  "//3": "If your ollmcp version uses a different key for HTTP/SSE servers,",
+  "//4": "verify with `ollmcp --help` (type may be 'sse' or 'streamable_http').",
+  "mcpServers": {
+    "ems_mysql": {
+      "type": "sse",
+      "url": "http://mysql-mcp:8000/sse"
+    }
+  }
+}

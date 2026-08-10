@@ -1,0 +1,51 @@
+# =============================================================================
+# mysql-mcp/Containerfile
+# -----------------------------------------------------------------------------
+# Long-running MySQL MCP *server* exposing the designcomputer `mysql-mcp-server`
+# package over SSE/HTTP (not stdio), so it can live on podman `llm.network` and
+# be reached by name (http://mysql-mcp:8000/sse) from the ollmcp client.
+#
+# PROXY NOTE
+#   In GitHub Actions (GHCR autobuild) the runner has DIRECT internet, so no
+#   proxy build-args are required. The optional ARG http_proxy/https_proxy below
+#   are harmless no-ops in CI and remain available for manual local builds on a
+#   proxied host. They are ARG-only, so they never persist into the image.
+# =============================================================================
+
+FROM docker.io/library/python:3.12-slim
+
+# Optional build-time proxy (used only for LOCAL builds behind squid; unset/no-op in CI).
+ARG http_proxy
+ARG https_proxy
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+
+# Pinned package version (overridden by the CI matrix build-arg).
+ARG MYSQL_MCP_VERSION=0.4.4
+
+# Dedicated unprivileged runtime user (network-exposed service -> don't run as root).
+RUN groupadd --gid 10001 mcp \
+ && useradd  --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin mcp
+
+# Install the server from PyPI. The mysql-connector-python wheel is manylinux,
+# so no compiler toolchain is needed here.
+RUN pip install --no-cache-dir "mysql-mcp-server==${MYSQL_MCP_VERSION}"
+
+# Entrypoint validates env, auto-sets allowed Host headers, and execs the server.
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# Runtime defaults (SSE transport, bind all interfaces, port 8000). MYSQL_* creds
+# are intentionally NOT baked in — they are injected at runtime from the Quadlet.
+ENV MCP_TRANSPORT=sse \
+    MCP_SSE_HOST=0.0.0.0 \
+    PORT=8000 \
+    PYTHONUNBUFFERED=1
+
+EXPOSE 8000
+USER mcp
+
+# TCP liveness on the SSE port using python (curl isn't installed).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD python -c "import socket; s=socket.create_connection(('127.0.0.1',8000),3); s.close()" || exit 1
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

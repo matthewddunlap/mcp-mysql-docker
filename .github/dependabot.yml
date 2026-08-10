@@ -1,0 +1,36 @@
+# =============================================================================
+# .github/dependabot.yml
+# -----------------------------------------------------------------------------
+# Keeps the build pipeline current with minimal effort:
+#   * Bumps the GitHub Actions (checkout, buildx, build-push-action, etc.) that
+#     the workflow pins, so you get security/feature updates via PRs.
+#   * Bumps the base image (python:3.12-slim) referenced in both Containerfiles.
+#
+# NOTE: The Python APP versions (mysql-mcp-server, ollmcp) are pinned in the
+# workflow matrix as plain strings, not in a manifest Dependabot parses, so bump
+# those by editing `app_version` in build-push.yml when upstream releases.
+# =============================================================================
+version: 2
+updates:
+  # --- Keep the workflow's action versions fresh ---------------------------
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+
+  # --- Keep the base image fresh in each Containerfile ---------------------
+  - package-ecosystem: "docker"
+    directory: "/mysql-mcp"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
+
+  - package-ecosystem: "docker"
+    directory: "/ollmcp"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"

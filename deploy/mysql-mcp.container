@@ -1,0 +1,48 @@
+# =============================================================================
+# deploy/mysql-mcp.container  —  Quadlet for the long-running MySQL MCP SSE server
+# -----------------------------------------------------------------------------
+# Install path : /etc/containers/systemd/mysql-mcp.container
+#
+# The image is pulled from GHCR (built by .github/workflows/build-push.yml).
+# Replace <owner> with your GitHub org/user (lowercase). This is the ONLY piece
+# of the MCP stack that runs as a persistent service; ollmcp is interactive.
+# =============================================================================
+
+[Unit]
+Description=MySQL MCP server (SSE) for Ollama text-to-SQL
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+# GHCR image produced by the CI pipeline.
+Image=ghcr.io/<owner>/mysql-mcp:latest
+AutoUpdate=registry
+ContainerName=mysql-mcp
+
+# Shared network with ollama/openwebui for name-based DNS.
+Network=llm.network
+
+# Publish SSE on the host (optional; handy for debugging). Remove to keep the
+# server private to llm.network only.
+PublishPort=8000:8000
+
+# Non-secret runtime tuning.
+Environment=MCP_TRANSPORT=sse
+Environment=MCP_SSE_HOST=0.0.0.0
+Environment=PORT=8000
+Environment=MCP_SSE_ALLOWED_HOSTS=mysql-mcp:8000,localhost:8000,127.0.0.1:8000
+
+# Credentials + DB target (mode 0600, root-owned). See mysql-mcp.env.example.
+EnvironmentFile=/srv/podman/config/mysql-mcp/mysql-mcp.env
+
+# Proxy discipline: the MySQL TCP connection must NOT traverse squid. Internal
+# DBs match 10.0.0.0/8 already; add any external DB host/subnet here explicitly.
+Environment=NO_PROXY=localhost,127.0.0.1,0.0.0.0,::1,ollama,openwebui,mysql-mcp,.priv.digitechcomputer.com,10.0.0.0/8
+Environment=no_proxy=localhost,127.0.0.1,0.0.0.0,::1,ollama,openwebui,mysql-mcp,.priv.digitechcomputer.com,10.0.0.0/8
+
+[Service]
+Restart=always
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target default.target
