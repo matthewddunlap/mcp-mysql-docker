@@ -85,7 +85,7 @@ jobs:
     steps:
       # Pull the repo so the build context is available.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Buildx enables layer caching + reproducible OCI builds.
       - name: Set up Docker Buildx
