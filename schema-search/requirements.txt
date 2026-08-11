@@ -1,0 +1,4 @@
+# Pinned runtime deps for the schema-search MCP server.
+# Bump deliberately; CI installs exactly these for reproducible images.
+mcp==1.6.0
+mysql-connector-python==9.1.0

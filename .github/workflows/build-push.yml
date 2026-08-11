@@ -1,10 +1,11 @@
 # =============================================================================
 # .github/workflows/build-push.yml
 # -----------------------------------------------------------------------------
-# Builds BOTH container images (mysql-mcp SSE server + ollmcp client) and pushes
-# them to GitHub Container Registry (GHCR) at:
-#     ghcr.io/<owner>/mysql-mcp
-#     ghcr.io/<owner>/ollmcp
+# Builds THREE container images and pushes them to GitHub Container Registry
+# (GHCR):
+#     ghcr.io/<owner>/mysql-mcp        (executes SQL)
+#     ghcr.io/<owner>/ollmcp           (interactive client)
+#     ghcr.io/<owner>/schema-search    (light-RAG schema retrieval)   <-- NEW
 #
 # WHY THIS IS SIMPLER THAN LOCAL BUILD-AND-PUSH
 #   * GitHub-hosted runners have DIRECT internet, so there are NO proxy build-
@@ -17,6 +18,12 @@
 # HOW YOUR HOSTS CONSUME IT
 #   Your Quadlets use `AutoUpdate=registry`, so pointing them at these ghcr.io
 #   images means `podman auto-update` pulls new digests for the same tag.
+#
+# ADDING schema-search
+#   The schema-search image is compiled here exactly like the others — it's just
+#   a third leg in the build matrix (see `strategy.matrix` below). Push a commit
+#   that touches schema-search/** and CI produces
+#   ghcr.io/<owner>/schema-search:latest automatically.
 # =============================================================================
 
 name: build-and-push
@@ -25,12 +32,13 @@ name: build-and-push
 # Triggers
 # -----------------------------------------------------------------------------
 on:
-  # Build on pushes to main that touch image sources or this workflow.
+  # Build on pushes to main that touch any image source or this workflow.
   push:
     branches: [main]
     paths:
       - "mysql-mcp/**"
       - "ollmcp/**"
+      - "schema-search/**"
       - ".github/workflows/build-push.yml"
     # Semver tags (v1.2.3) produce versioned image tags too — see metadata step.
     tags: ["v*.*.*"]
@@ -40,6 +48,7 @@ on:
     paths:
       - "mysql-mcp/**"
       - "ollmcp/**"
+      - "schema-search/**"
       - ".github/workflows/build-push.yml"
   # Weekly base-image refresh (Mondays 06:17 UTC) for security updates.
   schedule:
@@ -65,7 +74,8 @@ jobs:
 
     # -------------------------------------------------------------------------
     # Matrix: one leg per image. `context` is the build dir; `image` is the
-    # GHCR repo name; `app_version` feeds the Containerfile's version build-arg.
+    # GHCR repo name; `app_version` feeds the Containerfile's version build-arg
+    # (named by `version_arg`).
     # -------------------------------------------------------------------------
     strategy:
       fail-fast: false
@@ -81,6 +91,16 @@ jobs:
             containerfile: ./ollmcp/Containerfile
             version_arg: OLLMCP_VERSION
             app_version: "0.33.2"
+          # --- NEW: the light-RAG schema-search server ------------------------
+          # Unlike the other two, this image's code lives in THIS repo (there's
+          # no external PyPI "app_version" to pin). So we pass a dummy build-arg
+          # (BUILD_MARKER) that its Containerfile ignores, and rely on the
+          # date/sha tags from the metadata step for versioning.
+          - image: schema-search
+            context: ./schema-search
+            containerfile: ./schema-search/Containerfile
+            version_arg: BUILD_MARKER
+            app_version: "1"
 
     steps:
       # Pull the repo so the build context is available.

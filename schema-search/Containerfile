@@ -1,0 +1,50 @@
+# =============================================================================
+# schema-search/Containerfile
+# -----------------------------------------------------------------------------
+# Builds the "light RAG" schema-search MCP server into its OWN image. This is
+# the concrete answer to "does it compile into the container image?": YES — this
+# file is built by the same GitHub Actions -> GHCR pipeline as a THIRD matrix
+# leg, producing ghcr.io/<owner>/schema-search:<tag>. It then runs as an
+# independent service on llm.network next to ollama and mysqlmcp.
+#
+# PROXY NOTE: GHCR runners have direct internet, so no proxy build-args are
+# needed. The optional ARGs below only assist manual local builds behind squid.
+# =============================================================================
+
+FROM docker.io/library/python:3.12-slim
+
+# Optional build-time proxy (local proxied builds only; no-op in CI).
+ARG http_proxy
+ARG https_proxy
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+
+# Dedicated unprivileged runtime user (network-exposed service).
+RUN groupadd --gid 10002 mcp \
+ && useradd  --uid 10002 --gid 10002 --create-home --shell /usr/sbin/nologin mcp
+
+WORKDIR /app
+
+# Install pinned deps first (better layer caching), then the app code.
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY server.py /app/server.py
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+
+# Runtime defaults. MYSQL_* creds are injected at runtime from the Quadlet.
+# Port 8001 avoids colliding with mysql-mcp's 8000.
+ENV MCP_TRANSPORT=sse \
+    MCP_SSE_HOST=0.0.0.0 \
+    PORT=8001 \
+    SCHEMA_INDEX_TTL=3600 \
+    PYTHONUNBUFFERED=1
+
+EXPOSE 8001
+USER mcp
+
+# TCP liveness on the SSE port (python-based; curl isn't installed).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import socket; s=socket.create_connection(('127.0.0.1',8001),3); s.close()" || exit 1
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
